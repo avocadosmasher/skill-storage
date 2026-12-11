@@ -92,6 +92,11 @@ author input, expands an explicit viewBox only for an unambiguous containment
 repair, and writes the destination only after v2 compilation and artifact
 checks pass. Ambiguous explicit pins fail without producing the destination.
 
+Migration preserves `semanticChecks` and validates those requirements against the
+complete authored topology. Temporary layout planning may omit routed edges,
+but authors do not need to remove or relax their contracts to use migration.
+The complete migrated document must still satisfy every authored requirement.
+
 Inspect the stable author-facing v2 plan with:
 
 ```bash
@@ -100,7 +105,15 @@ node archify/bin/archify.mjs validate workflow input.workflow.json --layout-json
 
 The receipt reports the selected contract, measured `viewBox` and
 `requiredViewBox`, solved columns, nodes, edges, labels, and causal diagnostics.
-It deliberately omits solver iterations and candidate scores.
+It deliberately omits solver iterations and candidate scores. A complete plan
+rejected by a late layout, canvas, or text check also includes this geometry with
+`ok: false`; validation still exits non-zero and writes no HTML. Its `viewBox`
+is the attempted frame at rejection, while `requiredViewBox` is the measured
+footprint of that same rejected plan. Labels use their anchor coordinates,
+not the top-left corner of the label mask. Early or incomplete failures retain
+only the contract and causal diagnostics. Failed geometry is repair evidence,
+not acceptance; migration failure reports may also gain measured canvas evidence
+without accepting the rejected plan.
 
 ## Legend
 
@@ -146,6 +159,20 @@ a verified migration-to-v2 repair; v1 never falls through to adaptive layout.
 | Implicit viewBox | intrinsic content bounds plus contract padding |
 | Explicit viewBox | containment capacity; too-small input reports exact `requiredViewBox` and contributors |
 | Lane measurement | A same-column vertical stack (two or more distinct `yOffset` values) opts an implicit, unpinned workflow into per-lane measurement. Explicit `meta.viewBox`, `via`, `labelAt`, `channelX`, or `channelY`, and workflows without a stack retain shared-height v2 geometry for compatibility. |
+| Automatic vertical chain | In one lane and column, a single directed chain with no canvas or route controls can omit every `yOffset`. Layout follows edge order and measures each gap. |
+
+Unpinned v2 drafts reserve 32px between overlapping same-lane nodes for routes,
+and omitted node widths may grow from 92px to 200px to fit their text. Documents
+with an explicit `meta.viewBox` or absolute `via`, `labelAt`, `channelX`, or
+`channelY` pins retain the existing width defaults and 8px rank-clearance
+constraint, in both compilation and migration planning. Authored widths remain
+authoritative.
+
+Automatic showcase canvases check sublabels against the desktop reading floor
+without enlarging text beyond its existing 8px slot. If the canvas cannot keep
+that slot readable, `workflow/sublabel-readability` reports the required font
+and canvas width. Standard quality and explicit canvases retain their previous
+text-fitting behavior and the existing composition/browser quality checks.
 
 The compiler applies constraints only to actual related or overlapping
 same-lane nodes, so a wide node in an unrelated lane does not expand every
@@ -157,9 +184,26 @@ growth with a legal channel instead of widening every downstream rank. Measured
 multi-row legends participate in intrinsic height and explicit viewBox
 capacity.
 
-The Issue #250 shape already has a v2 representation without an authored lane
-size. Keep the three stages in one grouped lane, omit `meta.viewBox`, and center
-their offsets around zero:
+For an implicit horizontal workflow with multiple lanes and unused trailing
+columns, the compiler can fit the lane frames and canvas to the measured scene
+after routing. Nodes, routes, labels, and legend placement keep their positions.
+An outside-right route or a wide lane heading can preserve the full width.
+
+### Vertical workflows
+
+For a top-to-bottom chain, place every step in the same lane and column and
+link consecutive steps with directed edges. Omit all `yOffset` values, the
+canvas size and route controls. The compiler follows the edges, measures
+each node's height and leaves space for the arrow shafts, arrowheads and edge
+labels. A group can enclose the chain when the steps run inside a shared
+container.
+
+Use `col: 0` for the default centered stack. In a chain with no phase headers
+and groups confined to that column, the lane fits the node and label widths
+and allows the legend to wrap. The compiler keeps the established width when
+centering around a long heading or legend would make the canvas wider. A
+higher `col` retains the authored rank.
+Short authored gaps that require a labeled detour retain the full routing width.
 
 ```json
 {
@@ -167,28 +211,38 @@ their offsets around zero:
   "diagram_type": "workflow",
   "meta": { "title": "stack", "output": "stack.html" },
   "lanes": [{ "id": "cage", "label": "one cage" }],
-  "groups": [{ "id": "g", "label": "cage", "lane": "cage", "fromCol": 1, "toCol": 3 }],
+  "groups": [{ "id": "g", "label": "cage", "lane": "cage", "fromCol": 0, "toCol": 0 }],
   "nodes": [
-    { "id": "a", "lane": "cage", "col": 2, "type": "security", "label": "stageA", "yOffset": -90 },
-    { "id": "b", "lane": "cage", "col": 2, "type": "security", "label": "stageB", "yOffset": 0 },
-    { "id": "c", "lane": "cage", "col": 2, "type": "security", "label": "stageC", "yOffset": 90 }
+    { "id": "a", "lane": "cage", "col": 0, "type": "security", "label": "Stage A" },
+    { "id": "b", "lane": "cage", "col": 0, "type": "security", "label": "Stage B", "tag": "check" },
+    { "id": "c", "lane": "cage", "col": 0, "type": "security", "label": "Stage C" }
   ],
   "edges": [
-    { "from": "a", "to": "b", "fromSide": "bottom", "toSide": "top" },
-    { "from": "b", "to": "c", "fromSide": "bottom", "toSide": "top" }
+    { "from": "a", "to": "b" },
+    { "from": "b", "to": "c" }
   ]
 }
 ```
 
+If the chain already has increasing `yOffset` values, the compiler fits
+the lane to the stack and preserves the distances between steps. For
+`workflow/vertical-stack-clearance`, the reported border-to-border gaps are
+too short for straight arrows. Omit every `yOffset` to let the compiler
+measure spacing, or adjust the offsets to leave each connection's reported
+`requiredGapPx` between node borders after accounting for each node's height.
+Labeled connections can need more space to keep the arrowhead clear of the label. Branching workflows and workflows with explicit canvas
+or route controls retain their established placement behavior.
+
 An implicit readable-v2 vertical stack whose measured lane height exceeds the
-104px baseline opts into the desktop Viewer's height budget. This decision
-comes from compiled geometry, not an authored sizing field. The Viewer changes only
-the outer reader width so the complete lane remains on screen; canonical SVG
-geometry and explicit `meta.viewBox` workflows retain their authored contracts.
-When necessary, the Viewer may scale below the intrinsic 1:1 width only as far
-as the 6px projected node-text floor. If the complete workflow still cannot fit
-at that readable scale, `visual-check` reports the remaining viewport overflow
-instead of clipping or introducing an internal scroller.
+104px baseline declares `data-reader-fit="width-first"`, as does any implicit
+readable-v2 canvas that would otherwise overflow the 1440×900 desktop page at
+full width. The desktop Viewer uses
+available reading width and normal page scrolling to keep tall stages readable,
+with the existing 1.5× automatic enlargement cap. This changes only displayed
+size: canonical SVG geometry and explicit `meta.viewBox` workflows retain their
+authored contracts. Embed, Present, and print retain their existing fitting modes.
+`visual-check` still checks readability, horizontal containment, and clipping;
+the declaration does not weaken node or route validation.
 
 Authored `via`, `labelAt`, `channelX`, and `channelY` are absolute hard pins in
 v2; an infeasible pin returns `workflow/explicit-pin-conflict` rather than being
@@ -196,13 +250,20 @@ silently moved. `fromSide` and `toSide` remain direction constraints. A route
 preset restricts the automatic candidate family but is not itself an absolute
 coordinate pin. When either endpoint side is omitted, the v2 compiler chooses
 a feasible side; an authored side restricts that endpoint to the named port.
+An infeasible preset returns `workflow/route-preset-conflict` with the actual
+rejected `evidence.invariant`. For node clearance it also identifies the node,
+segment, endpoint role, and required clearance. Use that obstacle to revise
+the connected placement or route constraints, then revalidate; minimum segment
+lengths alone do not establish a clear path. Concrete alternatives for
+`workflow/route-preset-conflict` are checked by replanning the complete workflow
+at the active quality profile.
 
 ## Design Rules
 
 - Use lanes for ownership or runtime boundaries.
 - Use phase headers for high-level story beats such as Intake, Plan, Execute, and Report.
 - Use groups for parallel checks, branch handling, or bounded work within a lane; every group must contain at least one node.
-- For sequential stages stacked inside one container, use one v2 lane and one group, keep the stages in one column, and omit `meta.viewBox`. `yOffset` is relative to the center of the lane's content area, so center a three-stage stack with `-90 / 0 / 90` rather than `0 / 90 / 180`. With compiler-owned routes and canvas, the compiler expands only that lane.
+- For sequential stages stacked inside one container, use the [vertical workflow recipe](#vertical-workflows). In other layouts, `yOffset` is relative to the center of the lane's content area.
 - Use `lane.variant: "exception"` for human wait, denial, retry, fallback, and failure lanes instead of mixing those paths into the happy path.
 - Set `mainPath` when the diagram has a clear happy path; the renderer validates that consecutive ids have matching edges and move left-to-right.
 - Place nodes with lane IDs and `col` indexes in `0..5`, not raw SVG coordinates.
@@ -255,10 +316,14 @@ pass-through containers. Text width is estimated CJK-aware: fullwidth glyphs
 count as two units.
 
 Diagnostics are causal: a rank-capacity failure suppresses derivative short
-edge, endpoint-direction, and label-overlap findings. Every
-`supportedFixes[]` entry is verified by replanning the proposed edit, and a
-diagnostic never proposes removing a semantic label when label presence does
-not cause the failed invariant.
+edge, endpoint-direction, and label-overlap findings. The
+`workflow/node-{label,sublabel,tag}-overflow` codes identify intrinsic node-text
+capacity failures. `supportedFixes[]` can
+contain concrete edits checked by the compiler's fix search or general repair
+guidance from shared composition checks. General guidance is not a verified
+edit. After any edit, rerun the complete `finalize` command. A diagnostic never
+proposes removing a semantic label when label presence does not cause the
+failed invariant.
 
 Set `meta.quality_profile` to `showcase` for polished delivery. Unrelated proper
 X crossings then fail with `composition/proper-crossing`; default `standard`

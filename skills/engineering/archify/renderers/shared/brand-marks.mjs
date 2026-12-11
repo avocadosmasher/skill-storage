@@ -1,7 +1,4 @@
 import { createHash } from 'node:crypto';
-import { lookup } from 'node:dns/promises';
-import http from 'node:http';
-import https from 'node:https';
 import net from 'node:net';
 import { BRAND_MARKS } from './generated-brand-marks.mjs';
 import { throwDiagnosticError } from './diagnostics.mjs';
@@ -48,6 +45,17 @@ function asUrl(value) {
   } catch {
     return null;
   }
+}
+
+// Public provenance is separate from the URL used to reproduce a pinned asset.
+export function normalizeBrandSourceUrl(value) {
+  const url = asUrl(value);
+  if (!url) return null;
+  url.username = '';
+  url.password = '';
+  url.search = '';
+  url.hash = '';
+  return url.href;
 }
 
 function domainMark(hostname) {
@@ -148,7 +156,7 @@ function beforeDeadline(promise, deadline) {
   });
 }
 
-async function resolveRequestTarget(url, deadline) {
+async function resolveRequestTarget(url, deadline, lookup) {
   const allowPrivate = process.env.ARCHIFY_BRAND_ALLOW_PRIVATE === '1';
   const host = validateUrlShape(url, allowPrivate);
   const directFamily = net.isIP(host);
@@ -175,9 +183,8 @@ function captureTimeoutMilliseconds() {
   return Math.max(100, Math.min(30000, Math.round(configured)));
 }
 
-function requestPinned(url, accept, target, deadline) {
+function requestPinned(transport, url, accept, target, deadline) {
   return new Promise((resolve, reject) => {
-    const transport = url.protocol === 'https:' ? https : http;
     const request = transport.request(url, {
       method: 'GET',
       signal: timeoutSignal(Math.max(1, Math.min(4500, deadline - Date.now()))),
@@ -207,12 +214,20 @@ function requestPinned(url, accept, target, deadline) {
   });
 }
 
+let networkDepsPromise;
+function networkDependencies() {
+  return networkDepsPromise ??= Promise.all([
+    import('node:dns/promises'), import('node:http'), import('node:https'),
+  ]);
+}
+
 async function checkedFetch(input, accept, deadline) {
   let current = new URL(input);
+  const [{ lookup }, { default: http }, { default: https }] = await networkDependencies();
   for (let redirects = 0; redirects <= 3; redirects += 1) {
     if (Date.now() >= deadline) throw new Error('brand capture timed out');
-    const target = await resolveRequestTarget(current, deadline);
-    const response = await requestPinned(current, accept, target, deadline);
+    const target = await resolveRequestTarget(current, deadline, lookup);
+    const response = await requestPinned(current.protocol === 'https:' ? https : http, current, accept, target, deadline);
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       const location = response.headers.get('location');
       response.body.resume();
@@ -278,18 +293,20 @@ async function readLimited(response, maximum) {
 
 // Read only the bounded head, independent of network chunk boundaries. Scan
 // bytes once so many tiny chunks cannot cause repeated concatenation/rescanning.
-// This is a boundary scanner, not a DOM parser: comments, quoted attributes and
-// raw-text elements must not turn a literal </head> into an early stop.
-async function readHtmlHead(response, maximum) {
+// Collect link tags in the same pass: markup in comments, raw text, attributes
+// or templates must not become an icon candidate or an early head ending.
+async function readHtmlHeadLinks(response, maximum, mediaType) {
   const chunks = response.body && typeof response.body[Symbol.asyncIterator] === 'function'
     ? response.body : [await readLimited(response, maximum)];
   const buffer = Buffer.alloc(maximum);
+  const links = [];
   let total = 0;
   let tagStart = -1;
   let quote = 0;
   let comment = false;
   let rawClosing = '';
   let matched = 0;
+  let templateDepth = 0;
   for await (const value of chunks) {
     const chunk = Buffer.from(value);
     const length = Math.min(chunk.length, maximum - total);
@@ -335,12 +352,17 @@ async function readHtmlHead(response, maximum) {
       }
       if (byte === 0x3e) {
         const tag = buffer.toString('utf8', tagStart, position + 1);
-        if (/^<\/head[\t\n\f\r ]*>$/i.test(tag)) {
+        if (!templateDepth && /^<\/head[\t\n\f\r ]*>$/i.test(tag)) {
           response.body?.destroy?.();
-          return buffer.toString('utf8', 0, position + 1);
+          return links;
         }
-        const raw = /^<(script|style|title|textarea|xmp|iframe|noembed|noframes)(?=[\t\n\f\r />])/i.exec(tag);
-        if (raw) rawClosing = `</${raw[1].toLowerCase()}`;
+        const emptyXhtmlElement = mediaType === 'application/xhtml+xml' && tag.endsWith('/>');
+        if (!emptyXhtmlElement && /^<template(?=[\t\n\f\r />])/i.test(tag)) templateDepth += 1;
+        else if (/^<\/template(?=[\t\n\f\r />])/i.test(tag)) templateDepth = Math.max(0, templateDepth - 1);
+        else if (!templateDepth && /^<link(?=[\t\n\f\r />])/i.test(tag)) links.push(tag);
+        const raw = /^<(script|style|title|textarea|xmp|iframe|noembed|noframes)(?=[\t\n\f\r />])/i.exec(tag)
+          || (mediaType === 'text/html' && /^<(noscript)(?=[\t\n\f\r />])/i.exec(tag));
+        if (raw && !emptyXhtmlElement) rawClosing = `</${raw[1].toLowerCase()}`;
         tagStart = -1;
       }
     }
@@ -350,12 +372,17 @@ async function readHtmlHead(response, maximum) {
       throw new Error('brand asset is too large');
     }
   }
-  return buffer.toString('utf8', 0, total);
+  return links;
 }
 
-function attribute(tag, name) {
-  const match = tag.match(new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i'));
-  return match ? (match[1] ?? match[2] ?? match[3] ?? '') : '';
+function linkAttribute(tag, name) {
+  // Consume entire attributes so data-href and quoted examples cannot supply
+  // a real href. As in HTML, the first occurrence wins, even when valueless.
+  const attributes = tag.slice(5, -1).matchAll(/([^\t\n\f\r />=]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r >]+)))?/g);
+  for (const match of attributes) {
+    if (match[1].toLowerCase() === name) return match[2] ?? match[3] ?? match[4] ?? '';
+  }
+  return '';
 }
 
 // HTML numeric references in the C1 range use the legacy Windows-1252 mapping.
@@ -381,19 +408,18 @@ function decodeIconHref(value) {
     });
 }
 
-function iconCandidates(html, pageUrl) {
+function iconCandidates(links, pageUrl) {
   const candidates = [];
-  for (const match of html.matchAll(/<link\b[^>]*>/gi)) {
-    const tag = match[0];
-    const rel = attribute(tag, 'rel').toLocaleLowerCase('en-US').split(/\s+/);
+  for (const tag of links) {
+    const rel = linkAttribute(tag, 'rel').toLocaleLowerCase('en-US').split(/\s+/);
     if (!rel.some((value) => value === 'icon' || value === 'apple-touch-icon' || value === 'mask-icon')) continue;
-    const href = decodeIconHref(attribute(tag, 'href'));
+    const href = decodeIconHref(linkAttribute(tag, 'href'));
     if (!href) continue;
     try {
       const url = new URL(href, pageUrl);
       if (!['https:', 'http:'].includes(url.protocol)) continue;
-      const type = attribute(tag, 'type').toLocaleLowerCase('en-US');
-      const sizes = attribute(tag, 'sizes');
+      const type = linkAttribute(tag, 'type').toLocaleLowerCase('en-US');
+      const sizes = linkAttribute(tag, 'sizes');
       const area = [...sizes.matchAll(/(\d+)x(\d+)/gi)]
         .reduce((best, size) => Math.max(best, Number(size[1]) * Number(size[2])), 0);
       const score = (type.includes('svg') || /\.svg(?:$|[?#])/i.test(url.href) ? 1000000 : 0)
@@ -409,6 +435,63 @@ function iconCandidates(html, pageUrl) {
   const unique = new Map(candidates.map((candidate) => [candidate.url.href, candidate]));
   unique.delete(fallback.href);
   return [...unique.values()].slice(0, 5).concat({ url: fallback, score: -1 });
+}
+
+// Necessary RIFF bounds, not a WebP bitstream decoder. Unknown chunks and
+// bytes after the declared RIFF end remain compatible with tolerant readers.
+// https://developers.google.com/speed/webp/docs/riff_container
+function webpChunks(buffer, start, end) {
+  const chunks = [];
+  for (let cursor = start; cursor < end;) {
+    if (end - cursor < 8) return null;
+    const size = buffer.readUInt32LE(cursor + 4);
+    const payload = cursor + 8;
+    const next = payload + size + (size % 2);
+    if (next > end) return null;
+    chunks.push({ type: buffer.toString('latin1', cursor, cursor + 4), start: payload, size });
+    cursor = next;
+  }
+  return chunks;
+}
+
+function hasWebpImageData(buffer) {
+  if (buffer.length < 12 || buffer.toString('latin1', 0, 4) !== 'RIFF'
+    || buffer.toString('latin1', 8, 12) !== 'WEBP') return false;
+  const end = buffer.readUInt32LE(4) + 8;
+  if (end < 12 || end > buffer.length) return false;
+  const chunks = webpChunks(buffer, 12, end);
+  if (!chunks) return false;
+  const isBitstream = ({ type }) => type === 'VP8 ' || type === 'VP8L';
+  let imageFound = false;
+  for (const chunk of chunks) {
+    if (isBitstream(chunk)) {
+      if (chunk.size === 0) return false;
+      imageFound = true;
+    } else if (chunk.type === 'ANMF') {
+      if (chunk.size < 16) return false;
+      // ANMF holds one level of padded subchunks after its 16-byte frame header.
+      const frame = webpChunks(buffer, chunk.start + 16, chunk.start + chunk.size);
+      if (!frame) return false;
+      const bitstreams = frame.filter(isBitstream);
+      if (!bitstreams.length || bitstreams.some(({ size }) => size === 0)) return false;
+      imageFound = true;
+    }
+  }
+  return imageFound;
+}
+
+function validIcoImageRanges(buffer) {
+  if (buffer.length < 6 || buffer.readUInt16LE(0) !== 0 || buffer.readUInt16LE(2) !== 1) return false;
+  const count = buffer.readUInt16LE(4);
+  const directoryEnd = 6 + count * 16;
+  if (count === 0 || directoryEnd > buffer.length) return false;
+  for (let index = 0; index < count; index += 1) {
+    const entry = 6 + index * 16;
+    const size = buffer.readUInt32LE(entry + 8);
+    const offset = buffer.readUInt32LE(entry + 12);
+    if (size === 0 || offset < directoryEnd || offset + size > buffer.length) return false;
+  }
+  return true;
 }
 
 async function imageData(response) {
@@ -438,14 +521,8 @@ async function imageData(response) {
         && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff
         && buffer.at(-2) === 0xff && buffer.at(-1) === 0xd9
       : (contentType === 'image/webp'
-        ? buffer.length >= 16
-          && buffer.toString('ascii', 0, 4) === 'RIFF'
-          && buffer.toString('ascii', 8, 12) === 'WEBP'
-          && buffer.readUInt32LE(4) + 8 <= buffer.length
-        : buffer.length >= 22
-          && buffer[0] === 0 && buffer[1] === 0 && buffer[2] === 1 && buffer[3] === 0
-          && buffer.readUInt16LE(4) > 0
-          && 6 + buffer.readUInt16LE(4) * 16 <= buffer.length));
+        ? hasWebpImageData(buffer)
+        : validIcoImageRanges(buffer)));
   if (!signatureMatches) throw new Error(`brand asset bytes do not match ${contentType}`);
   return {
     dataUrl: `data:${contentType};base64,${buffer.toString('base64')}`,
@@ -456,13 +533,14 @@ async function imageData(response) {
 
 async function captureRemoteBrand(value, deadline = Date.now() + captureTimeoutMilliseconds()) {
   const sourceUrl = new URL(value);
+  const publicSourceUrl = normalizeBrandSourceUrl(sourceUrl);
   const fallback = (reason) => ({
     id: sourceUrl.hostname,
     title: sourceUrl.hostname,
     category: 'link',
     kind: 'fallback',
     status: 'unavailable',
-    sourceUrl: sourceUrl.href,
+    sourceUrl: publicSourceUrl,
     reason,
   });
   try {
@@ -476,7 +554,7 @@ async function captureRemoteBrand(value, deadline = Date.now() + captureTimeoutM
         category: 'link',
         kind: 'remote',
         status: 'captured',
-        sourceUrl: sourceUrl.href,
+        sourceUrl: publicSourceUrl,
         resolvedUrl: page.finalUrl.href,
         ...image,
       };
@@ -485,9 +563,11 @@ async function captureRemoteBrand(value, deadline = Date.now() + captureTimeoutM
       page.response.body?.destroy?.();
       return fallback('linked page is not HTML');
     }
-    const html = await readHtmlHead(page.response, MAX_HTML_BYTES);
+    // Distinguish HTML noscript and XHTML empty elements without executing scripts.
+    const mediaType = pageType.split(';')[0].trim();
+    const links = await readHtmlHeadLinks(page.response, MAX_HTML_BYTES, mediaType);
     const iconErrors = [];
-    for (const candidate of iconCandidates(html, page.finalUrl)) {
+    for (const candidate of iconCandidates(links, page.finalUrl)) {
       try {
         const fetched = await checkedFetch(candidate.url, 'image/*', deadline);
         const image = await imageData(fetched.response);
@@ -497,7 +577,7 @@ async function captureRemoteBrand(value, deadline = Date.now() + captureTimeoutM
           category: 'link',
           kind: 'remote',
           status: 'captured',
-          sourceUrl: sourceUrl.href,
+          sourceUrl: publicSourceUrl,
           resolvedUrl: fetched.finalUrl.href,
           ...image,
         };
@@ -615,6 +695,16 @@ export function brandMarkFor(node) {
   return node?.[RESOLVED_MARK] || RESOLVED_BY_NODE.get(node) || null;
 }
 
+export function cloneDiagramWithBrandMarks(diagram) {
+  const clone = structuredClone(diagram);
+  const collection = COLLECTIONS[diagram.diagram_type];
+  diagram[collection]?.forEach((node, index) => {
+    const mark = brandMarkFor(node);
+    if (mark) clone[collection][index][RESOLVED_MARK] = mark;
+  });
+  return clone;
+}
+
 export function brandMetadataFor(node) {
   const mark = brandMarkFor(node);
   return mark ? {
@@ -625,17 +715,24 @@ export function brandMetadataFor(node) {
   } : {};
 }
 
+const brandLabelReservePx = 48;
+
 export function brandLabelFitWidth(node, width) {
-  return brandMarkFor(node) ? Math.max(1, width - 48) : width;
+  return brandMarkFor(node) ? Math.max(1, width - brandLabelReservePx) : width;
 }
 
-export function brandTopRailProblem(node, width, minimumFontSize, subject = 'Node') {
+export function measureBrandTopRailProblem(node, width, minimumFontSize, subject = 'Node') {
   if (!brandMarkFor(node)) return null;
-  const available = width - 48;
+  const available = width - brandLabelReservePx;
   const required = textUnits(node.label) * minimumFontSize * 0.6;
   if (available >= required) return null;
-  return `${subject} "${node.id}" brand top rail leaves ${Math.max(0, available)}px for its label, but `
+  const message = `${subject} "${node.id}" brand top rail leaves ${Math.max(0, available)}px for its label, but `
     + `"${node.label}" needs ~${Math.ceil(required)}px at the ${minimumFontSize}px legible minimum — widen the node or shorten the label.`;
+  return { message, widthPx: width, minimumWidthPx: Math.ceil(required) + brandLabelReservePx };
+}
+
+export function brandTopRailProblem(node, width, minimumFontSize, subject) {
+  return measureBrandTopRailProblem(node, width, minimumFontSize, subject)?.message ?? null;
 }
 
 function markAttrs(mark) {
