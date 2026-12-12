@@ -1,3 +1,5 @@
+> 보관됨: 이 스킬은 2026-12-13에 삭제되었습니다. 같은 일은 `into`(설명 순서, "ELI5로"를 덧붙이면 쉬운 말투)와 `visualize`(HTML 그림)를 함께 불러 합니다. 원본은 [`eli5@claude-community`](https://github.com/anthropics/claude-plugins-community/tree/main/eli5)로 따로 설치할 수 있습니다.
+
 ## 무엇을 하나
 
 `eli5`(Explain Like I'm 5)는 주제 하나를 **그 분야를 전혀 모르는 사람**에게 설명합니다. 결과물은 긴 글이 아니라 **큰 그림과 아주 적은 글로 된 HTML 페이지** 하나입니다.
@@ -8,7 +10,7 @@
 
 스킬 본문은 몇 줄뿐입니다. "아무것도 모르는 사람에게 설명하듯, 큰 그림과 적은 글로 된 HTML로"라는 방향만 주고, 구성은 에이전트에게 맡깁니다.
 
-Claude Code 팀의 Thariq Shihipar가 만든 커뮤니티 플러그인 [`eli5@claude-community`](https://github.com/anthropics/claude-plugins-community/tree/main/eli5)를 그대로 옮겼습니다(출처와 라이선스는 [CREDITS.md](../../skills/productivity/eli5/CREDITS.md)).
+Claude Code 팀의 Thariq Shihipar가 만든 커뮤니티 플러그인 [`eli5@claude-community`](https://github.com/anthropics/claude-plugins-community/tree/main/eli5)를 그대로 옮겼습니다(출처와 라이선스는 [CREDITS.md](https://github.com/avocadosmasher/skill-storage/blob/b461ff0/skills/productivity/eli5/CREDITS.md)).
 
 ## 언제 쓰나
 
