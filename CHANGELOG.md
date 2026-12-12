@@ -2,10 +2,11 @@
 
 ## 1.15.0
 
-자료를 종류에 맞는 순서로 설명하는 `into`와, 내용을 한 파일짜리 HTML 시각화로 만드는 `visualize`를 `productivity`에 더했습니다. 둘을 함께 부르면 `into`가 칸 순서를 정하고 `visualize`가 그 칸을 그립니다.
+자료를 종류에 맞는 순서로 설명하는 `into`와, 내용을 한 파일짜리 HTML 시각화로 만드는 `visualize`를 `productivity`에 더했습니다. 둘을 함께 부르면 `into`가 칸 순서를 정하고 `visualize`가 그 칸을 그립니다. 같은 일을 하던 `eli5`는 지웠습니다.
 
 - `into` (model-invoked): PR·커밋, 저장소, 설계 문서, 논문, 개념, 영상, X·스레드 글, 커뮤니티 글, 파일 하나, 에이전트 스킬, 커리큘럼, 그 밖의 글(에이전트의 긴 답 포함)마다 무엇을 어떤 순서로 설명할지 정한 포맷 12개를 두고, 자료를 보고 하나를 골라 `간단히`·`자세히`·`아주 자세히` 세 단계로 채웁니다. 퀴즈·쇼츠·롱폼 대본 모양도 고를 수 있습니다. 말투와 그리기는 함께 부른 쪽에 맡깁니다. [jha0313/skills_repo](https://github.com/jha0313/skills_repo)의 `into` 스킬(커밋 `7047d5e`)을 그대로 들여왔고, 벤더링한 파일은 원문을 유지합니다. 출처와 범위는 스킬 폴더의 `CREDITS.md`에 있습니다([설명](./docs/productivity/into.md)).
 - `visualize` (model-invoked): 내용, 데이터, 아이디어를 슬라이드·인포그래픽·대시보드·흐름도·타임라인 등 20가지 형식의 한 파일짜리 HTML로 만듭니다. 공통 뼈대에서 시작해 테마 전환, PNG 저장, 인쇄 메뉴가 붙습니다. 만든 HTML은 열 때 Google Fonts와 jsDelivr에서 글꼴과 라이브러리를 받고, 상호작용은 JavaScript로 만들기 때문에 스크립트를 막는 미리보기 창에서는 동작하지 않을 수 있습니다. [careerhackeralex/visualize](https://github.com/careerhackeralex/visualize)의 `skills/visualize` 스킬(커밋 `3010770`)을 그대로 들여왔고, 평가 파이프라인과 예시는 가져오지 않았습니다. 벤더링한 파일은 원문(영어)을 유지합니다. 출처와 범위는 스킬 폴더의 `CREDITS.md`에 있습니다([설명](./docs/productivity/visualize.md)).
+- `eli5`를 삭제했습니다. `into`와 `visualize`를 함께 부르면 같은 일(쉬운 설명과 그림)을 할 수 있어 겹칩니다. 쉬운 말투가 필요하면 `into`에 "ELI5로"를 덧붙입니다. 원본은 `eli5@claude-community` 플러그인으로 따로 설치할 수 있습니다([보관된 설명](./docs/productivity/eli5.md)).
 - `in-progress/demo-recorder`: 브라우저 시연 자동 녹화 베타 스킬을 더했습니다. 시나리오 파일 하나로 ego lite를 조작하며 페이지 화면만 찍고(초당 약 15~25장), 편집에서 자막·강조 상자·순서 번호·커서·장면 사이 브릿지 카드(아키텍처 흐름 띠)를 입혀 1920×1080 30fps MP4와 SRT를 만듭니다. 기다림은 녹화 뒤에도 자르기·배속을 고를 수 있습니다. 실명·아바타·이메일은 캡처 전에 페이지에서 흐리게 하고 출력 파일에는 남기지 않습니다. 시험 실행·미리보기 시트·전환 직후 프레임 시트로 녹화 전후를 확인합니다. 첫 공모전 데모를 네 번 고치며 받은 피드백을 원칙(`references/demo-guidelines.md`)과 기본 영상 구조(`references/structures/usecase-flow.md`)로 남겼습니다([설계](./.agents/design/demo-recorder/README.md)). 플러그인에는 포함되지 않습니다.
 
 ## 1.14.0

@@ -33,7 +33,7 @@ model-invoked 스킬입니다. "이 PR 설명해줘", "이 논문 정리해줘",
 /visualize 슬라이드로, into 설계 문서 간단히 <문서>
 ```
 
-`into`의 description은 "다른 스킬보다 먼저 쓴다"고 하고 로그와 보고서까지 범위에 넣습니다. 그래서 이 플러그인의 [`eli5`](./eli5.md), [`result-report`](./result-report.md), [`archify`](../engineering/archify.md)를 쓰려던 요청에서 `into`가 대신 켜질 수 있습니다. 원하는 스킬이 따로 있으면 이름으로 부르세요.
+`into`의 description은 "다른 스킬보다 먼저 쓴다"고 하고 로그와 보고서까지 범위에 넣습니다. 그래서 이 플러그인의 [`result-report`](./result-report.md), [`archify`](../engineering/archify.md)를 쓰려던 요청에서 `into`가 대신 켜질 수 있습니다. 원하는 스킬이 따로 있으면 이름으로 부르세요.
 
 ## 자주 묻는 질문
 
