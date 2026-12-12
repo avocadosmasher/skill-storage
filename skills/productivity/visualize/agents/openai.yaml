@@ -1,0 +1,4 @@
+interface:
+  display_name: "Visualize"
+  short_description: "내용을 한 파일짜리 HTML 시각화(슬라이드, 대시보드, 인포그래픽)로 만듭니다"
+  default_prompt: "$visualize 이 내용을 한눈에 보이는 HTML로 만들어줘."
