@@ -1,0 +1,4 @@
+interface:
+  display_name: "Into"
+  short_description: "자료 종류에 맞는 설명 뼈대를 골라 정리합니다"
+  default_prompt: "$into 이 자료를 설명해줘."
